@@ -1,0 +1,130 @@
+---
+const { game = "ff" } = Astro.props;
+---
+<section id="gen" class="space-y-4 pb-8">
+  <div class="card grid gap-4 sm:grid-cols-2">
+    <label>Game<select id="game" class="field"><option value="ff" selected={game === "ff"}>Free Fire / MAX</option><option value="bgmi" selected={game === "bgmi"}>BGMI</option></select></label>
+    <label>Play style<select id="style" class="field"><option value="balanced">Balanced</option><option value="fast">Fast drags</option><option value="precise">Precise aim</option></select></label>
+  </div>
+
+  <fieldset class="card space-y-4">
+    <legend class="px-1 font-medium">Calibrate your screen</legend>
+    <div class="flex flex-wrap gap-4">
+      <label><input type="radio" name="method" value="auto" checked /> Auto-detect</label>
+      <label><input type="radio" name="method" value="diag" /> Screen diagonal</label>
+      <label><input type="radio" name="method" value="card" /> Credit card</label>
+    </div>
+    <p id="auto" data-panel="auto" class="text-sm text-neutral-500"></p>
+    <label data-panel="diag" hidden>Diagonal in inches<input id="diag" class="field" type="number" inputmode="decimal" min="4" max="40" step="0.01" value="6.5" /></label>
+    <div data-panel="card" hidden>
+      <label class="text-sm">Hold a card upright on the screen. Slide until the box is as wide as the card’s short edge.
+        <input id="card" type="range" min="150" max="420" value="300" class="mt-2 w-full" /></label>
+      <div id="box" class="mt-3 max-w-full rounded-xl border-2 border-dashed border-neutral-400"></div>
+    </div>
+    <p id="screen" class="text-sm" aria-live="polite"></p>
+  </fieldset>
+
+  <button id="go" type="button" class="btn btn-primary w-full">Generate sensitivity</button>
+
+  <div id="result" class="card" hidden>
+    <h2 class="text-lg font-bold">Your starting settings</h2>
+    <dl id="list" class="my-3 divide-y divide-neutral-200 dark:divide-neutral-800"></dl>
+    <div class="flex flex-wrap gap-2">
+      <button type="button" class="btn" data-nudge="-3">Aim overshoots</button>
+      <button type="button" class="btn" data-nudge="3">Aim falls short</button>
+      <button type="button" class="btn" id="copy">Copy settings</button>
+      <button type="button" class="btn" id="share">Copy link</button>
+      <button type="button" class="btn" id="save">Save on this device</button>
+    </div>
+    <p id="status" class="mt-2 text-sm" aria-live="polite"></p>
+  </div>
+  <div id="saved" class="card" hidden><h2 class="font-bold">Last saved settings</h2><pre id="savedText" class="mt-2 font-sans text-sm whitespace-pre-wrap"></pre></div>
+</section>
+
+<script>
+  import { generate, type Game, type Style } from "../lib/sensi";
+
+  const $ = <T extends HTMLElement = HTMLInputElement>(id: string) => document.getElementById(id) as T;
+  const method = () => document.querySelector<HTMLInputElement>("[name=method]:checked")!.value;
+  const diagCss = Math.hypot(screen.width, screen.height);
+  let hz = 60, inches = 6.5, nudge = 0, text = "";
+
+  function calibrate() {
+    const m = method();
+    const width = Number($("card").value);
+    $("box").style.cssText = `width:${width}px;aspect-ratio:53.98/85.6`;
+    // CSS px per mm comes from the card's 53.98 mm short edge
+    const raw = m === "card" ? diagCss / ($("box").offsetWidth || width) * 53.98 / 25.4
+      : m === "diag" ? Number($("diag").value) : diagCss / 150;
+    inches = raw >= 4 && raw <= 40 ? raw : 6.5;
+    const ppi = Math.round(diagCss * devicePixelRatio / inches);
+    const source = { auto: "Rough estimate", diag: "From your diagonal", card: "Measured by card" }[m];
+    $("screen").textContent = `${source}: ${inches.toFixed(1)} in, about ${ppi} PPI, about ${hz} Hz.`;
+  }
+
+  function render() {
+    const rows = generate($("game").value as Game, inches, hz, $("style").value as Style);
+    const values = rows.map((r) => [r.label, Math.max(1, Math.min(r.max, r.value + nudge))] as const);
+    $("list").innerHTML = values.map(([l, v]) => `<div class="flex justify-between py-2"><dt>${l}</dt><dd class="font-bold tabular-nums">${v}</dd></div>`).join("");
+    text = values.map(([l, v]) => `${l}: ${v}`).join("\n");
+    $("result").hidden = false;
+  }
+
+  async function copy(value: string) {
+    try { await navigator.clipboard.writeText(value); $("status").textContent = "Copied."; }
+    catch { $("status").textContent = "Copy failed. Select the values and copy them."; }
+  }
+
+  $("gen").addEventListener("input", () => {
+    document.querySelectorAll<HTMLElement>("[data-panel]").forEach((p) => (p.hidden = p.dataset.panel !== method()));
+    calibrate();
+    $("result").hidden = true;
+  });
+  $("go").onclick = () => { nudge = 0; calibrate(); render(); };
+  document.querySelectorAll<HTMLButtonElement>("[data-nudge]").forEach((b) => (b.onclick = () => { nudge += Number(b.dataset.nudge); render(); }));
+  $("copy").onclick = () => copy(text);
+  $("share").onclick = () => {
+    const q = new URLSearchParams({ g: $("game").value, s: $("style").value, d: inches.toFixed(2), h: String(hz), n: String(nudge) });
+    copy(`${location.origin}${location.pathname}?${q}`);
+  };
+
+  function showSaved() {
+    try {
+      const s = localStorage.getItem("prosensi");
+      if (s) { $("savedText").textContent = s; $("saved").hidden = false; }
+    } catch {}
+  }
+  $("save").onclick = () => {
+    try {
+      localStorage.setItem("prosensi", `${$("game").value === "bgmi" ? "BGMI" : "Free Fire"}\n${text}`);
+      $("status").textContent = "Saved."; showSaved();
+    } catch { $("status").textContent = "Your browser blocked saving."; }
+  };
+  showSaved();
+
+  // Estimate the refresh rate from animation frame timing
+  const times: number[] = [];
+  requestAnimationFrame(function tick(t) {
+    times.push(t);
+    if (times.length < 31) return void requestAnimationFrame(tick);
+    const fps = 30000 / (t - times[0]);
+    hz = [60, 90, 120, 144].reduce((a, b) => (Math.abs(b - fps) < Math.abs(a - fps) ? b : a));
+    const q = new URLSearchParams(location.search);
+    if (q.has("g")) {
+      $("game").value = q.get("g") === "bgmi" ? "bgmi" : "ff";
+      $("style").value = ["fast", "precise"].includes(q.get("s")!) ? q.get("s")! : "balanced";
+      (document.querySelector("[value=diag]") as HTMLInputElement).click();
+      $("diag").value = String(Number(q.get("d")) || 6.5);
+      hz = Number(q.get("h")) || hz;
+      nudge = Number(q.get("n")) || 0;
+      calibrate(); render();
+    } else calibrate();
+  });
+
+  // Chromium on Android can report the model name; iOS cannot
+  const ua = (navigator as any).userAgentData;
+  $("auto").textContent = "We estimate your screen size. Use diagonal or card for better accuracy.";
+  ua?.getHighEntropyValues(["model"]).then((v: { model?: string }) => {
+    if (v.model) $("auto").textContent += ` Device reported: ${v.model}.`;
+  }).catch(() => {});
+</script>

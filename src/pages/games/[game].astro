@@ -1,0 +1,18 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import Generator from "../../components/Generator.astro";
+
+export function getStaticPaths() {
+  return [
+    { params: { game: "free-fire" }, props: { id: "ff", name: "Free Fire", steps: "Open Settings, then Sensitivity, and enter each value. Test drags in Training Grounds." } },
+    { params: { game: "bgmi" }, props: { id: "bgmi", name: "BGMI", steps: "Open Settings, then Sensitivity, and enter the Camera, ADS and Gyroscope values. Test sprays in Training Grounds." } },
+  ];
+}
+const { id, name, steps } = Astro.props;
+---
+<Layout title={`${name} sensitivity generator | Pro Sensi`}>
+  <h1 class="py-10 text-4xl font-bold tracking-tight">{name} sensitivity generator</h1>
+  <Generator game={id} />
+  <h2 class="text-xl font-bold">How to apply your settings</h2>
+  <p class="mt-2">{steps} Change one slider at a time, a few points per step.</p>
+</Layout>

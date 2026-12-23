@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://prosensi.online/sitemap.xml
